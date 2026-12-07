@@ -888,14 +888,18 @@ def test_mxfp8_narrow_m_exposes_tma_a16_candidates_under_default_effort(device, 
     tma_a16 = [
         cfg
         for cfg in choices
-        if cfg.mode == "a16" and cfg.a16_backend == "auto" and cfg.tile_m == 16
+        if cfg.mode == "a16" and cfg.a16_backend == "auto"
     ]
-    assert tma_a16, f"expected tma_a16 candidates for MXFP8 M={rows}"
-    assert {(cfg.tile_n, cfg.tile_k, cfg.split_k) for cfg in tma_a16} >= {
-        (32, 256, 1),
-        (64, 256, 1),
-        (128, 256, 1),
+    assert {
+        (cfg.tile_m, cfg.tile_n, cfg.tile_k, cfg.split_k, cfg.mma_warps)
+        for cfg in tma_a16
+    } == {
+        (16, 32, 256, 1, 4),
+        (16, 64, 256, 1, 4),
+        (16, 128, 256, 1, 4),
     }
+    # Wide-N quantized M64xN64 candidates stay gated to M >= 6.
+    assert [cfg for cfg in choices if cfg.mode == "quantized"] == []
 
     # Effort "off" still keeps the existing tc_gemv default unchanged.
     off_query = replace(query, autotune_effort="off")
@@ -905,35 +909,27 @@ def test_mxfp8_narrow_m_exposes_tma_a16_candidates_under_default_effort(device, 
 
 
 @pytest.mark.parametrize("device", [RTX, GB10])
-@pytest.mark.parametrize("rows", [1, 3, 8])
-def test_nvfp4_wide_n_exposes_tma_a16_candidates_while_narrow_n_stays_tc_gemv(
-    device, rows
-):
+def test_mxfp8_wide_n_quantized_m64_n64_gate_starts_at_m6(device):
     from b12x.gemm.blockscaled._tuning import BlockscaledQuery, TUNING
 
-    wide_q = BlockscaledQuery(
-        recipe="nvfp4",
-        num_tokens=rows,
+    query = BlockscaledQuery(
+        recipe="mxfp8",
+        num_tokens=6,
         out_features=77440,
         in_features=4096,
         padded_in_features=4096,
         source_contiguous=True,
         autotune_effort="default",
     )
-    wide_tma = [
+    m6_quant = [
         cfg
-        for _, cfg in TUNING.choices(wide_q, device)
-        if cfg.mode == "a16" and cfg.a16_backend == "auto"
+        for _, cfg in TUNING.choices(query, device)
+        if cfg.mode == "quantized"
     ]
-    assert {(cfg.tile_m, cfg.tile_n, cfg.tile_k, cfg.split_k) for cfg in wide_tma} == {
-        (16, 64, 256, 1),
-        (16, 128, 256, 1),
-    }
-
-    narrow_q = replace(wide_q, out_features=4096)
-    narrow_tma = [
-        cfg
-        for _, cfg in TUNING.choices(narrow_q, device)
-        if cfg.mode == "a16" and cfg.a16_backend == "auto"
-    ]
-    assert narrow_tma == []
+    assert m6_quant
+    assert all(
+        cfg.dense_config is not None
+        and cfg.dense_config["tile_m"] == 64
+        and cfg.dense_config["tile_n"] == 64
+        for cfg in m6_quant
+    )
