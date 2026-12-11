@@ -35,6 +35,7 @@ ap.add_argument("--output", default="")
 ap.add_argument(
     "--auto", action="store_true", help="also time the runtime's own size routing"
 )
+ap.add_argument("--ring", action="store_true", help="use a closed 1-hop ring topology")
 args = ap.parse_args()
 
 dist.init_process_group("gloo")
@@ -58,6 +59,7 @@ runtime = roce.AllReduce(
     max_size=args.max_mib << 20,
     max_gather_bytes=1 << 20,
     pipe_bytes=args.pipe_mib << 20,
+    ring=args.ring,
     **({} if args.pipe_blocks is None else {"pipe_blocks": args.pipe_blocks}),
     **({} if args.chunk_kib is None else {"pipe_chunk_bytes": args.chunk_kib << 10}),
 )

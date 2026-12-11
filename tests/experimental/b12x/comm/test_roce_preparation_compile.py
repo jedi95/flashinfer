@@ -359,7 +359,7 @@ def test_ring_rs_ag_fallbacks_gating_and_partial_tail_geometry(monkeypatch):
     assert calls[-1] == (twoshot_sentinel, 2 << 20, {"addend": addend})
     rt._launch_pipelined = record_launch
 
-    # 2. _run_prepared_sharded fallback when col_row_bytes > 0 (col_row_packs > 0).
+    # 2. _run_prepared_sharded 2D col_row_bytes dispatch to ring_ag and RS threshold fallback.
     monkeypatch.setattr(torch.cuda, "device", lambda _: contextlib.nullcontext())
     monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: False)
     sg_ag_sentinel = object()
