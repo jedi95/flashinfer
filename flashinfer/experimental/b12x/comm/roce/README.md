@@ -75,7 +75,7 @@ instead (`DEFAULT_RING_CHUNK_BYTES = 128 KiB`): `KIND_RING_RS` (op kind 7,
 gathers), and opt-in `KIND_RING_RSAG` (op kind 9, `ring_rsag_allreduce=True`,
 with in-kernel fused `addend`). Op kinds 5 and 6 are used by the 4-rank 2-step
 direct-neighbor ring all-reduce (`ring2`), which handles `ring2`-eligible
-`bfloat16` all-reduces up to `1 MiB` by default on 4-rank closed rings while
+`bfloat16` all-reduces below `768 KiB` by default on 4-rank closed rings while
 non-`ring2` all-reduces (`float16`, `float32`, odd-pack `bfloat16`, or plans
 without a `ring2` launcher) still switch to two-shot at `256 KiB` unless
 `pipe_threshold` is passed explicitly.
