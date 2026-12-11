@@ -170,7 +170,7 @@ def test_roce_runtime_capabilities():
     assert default_pipe_threshold(2) == 2 << 20
     assert default_pipe_threshold(3) == 1 << 20
     assert default_pipe_threshold(4) == 256 << 10
-    assert default_pipe_threshold(4, ring=True) == 1 << 20
+    assert default_pipe_threshold(4, ring=True) == 768 << 10
     assert default_pipe_threshold(4, ring_open=True) == 256 << 10
     assert default_pipe_threshold(8) == 1 << 20
 
@@ -580,18 +580,23 @@ def test_roce_closed_ring_pipe_threshold_dtype_and_override(fake_cuda_ctx):
 
     prepared = make_prepared(with_ring2=True)
 
-    # Aligned bfloat16 in [256 KiB, 1 MiB) takes 1-hop ring2; >= 1 MiB takes twoshot.
+    # Aligned bfloat16 in [256 KiB, 768 KiB) takes 1-hop ring2; >= 768 KiB takes twoshot.
     bf16_512k = _FakeCudaTensor((64, 4096), torch.bfloat16, 0x10010000)  # 512 KiB
     bf16_512k_out = _FakeCudaTensor((64, 4096), torch.bfloat16, 0x10090000)
     prepared.all_reduce(bf16_512k, out=bf16_512k_out)
     assert events[-1] == ("ring2", torch.bfloat16)
 
-    bf16_1m = _FakeCudaTensor((128, 4096), torch.bfloat16, 0x10100000)  # 1 MiB
-    bf16_1m_out = _FakeCudaTensor((128, 4096), torch.bfloat16, 0x10200000)
-    prepared.all_reduce(bf16_1m, out=bf16_1m_out)
+    bf16_640k = _FakeCudaTensor((64, 5120), torch.bfloat16, 0x10110000)  # 640 KiB
+    bf16_640k_out = _FakeCudaTensor((64, 5120), torch.bfloat16, 0x101B0000)
+    prepared.all_reduce(bf16_640k, out=bf16_640k_out)
+    assert events[-1] == ("ring2", torch.bfloat16)
+
+    bf16_768k = _FakeCudaTensor((96, 4096), torch.bfloat16, 0x10250000)  # 768 KiB
+    bf16_768k_out = _FakeCudaTensor((96, 4096), torch.bfloat16, 0x10310000)
+    prepared.all_reduce(bf16_768k, out=bf16_768k_out)
     assert events[-1] == ("twoshot", torch.bfloat16)
 
-    # Non-ring2 dtypes (float16, float32) in [256 KiB, 1 MiB) still take twoshot (not 2-hop oneshot).
+    # Non-ring2 dtypes (float16, float32) in [256 KiB, 768 KiB) still take twoshot (not 2-hop oneshot).
     fp16_256k = _FakeCudaTensor((32, 4096), torch.float16, 0x10300000)  # 256 KiB
     fp16_256k_out = _FakeCudaTensor((32, 4096), torch.float16, 0x10340000)
     prepared.all_reduce(fp16_256k, out=fp16_256k_out)
@@ -607,13 +612,13 @@ def test_roce_closed_ring_pipe_threshold_dtype_and_override(fake_cuda_ctx):
     prepared.all_reduce(fp32_512k, out=fp32_512k_out)
     assert events[-1] == ("twoshot", torch.float32)
 
-    # Odd-pack bfloat16 (nbytes % 32 == 16) in [256 KiB, 1 MiB) cannot use ring2 -> twoshot.
+    # Odd-pack bfloat16 (nbytes % 32 == 16) in [256 KiB, 768 KiB) cannot use ring2 -> twoshot.
     bf16_odd = _FakeCudaTensor(((256 << 10) // 2 + 8,), torch.bfloat16, 0x10580000)
     bf16_odd_out = _FakeCudaTensor(((256 << 10) // 2 + 8,), torch.bfloat16, 0x105D0000)
     prepared.all_reduce(bf16_odd, out=bf16_odd_out)
     assert events[-1] == ("twoshot", torch.bfloat16)
 
-    # Plan lacking a ring2 launcher in [256 KiB, 1 MiB) also switches to twoshot at 256 KiB.
+    # Plan lacking a ring2 launcher in [256 KiB, 768 KiB) also switches to twoshot at 256 KiB.
     prepared_no_ring2 = make_prepared(with_ring2=False)
     prepared_no_ring2.all_reduce(bf16_512k, out=bf16_512k_out)
     assert events[-1] == ("twoshot", torch.bfloat16)
@@ -629,9 +634,9 @@ def test_roce_closed_ring_pipe_threshold_dtype_and_override(fake_cuda_ctx):
     prepared.all_reduce(fp16_512k, out=fp16_512k_out)
     assert events[-1] == ("oneshot", torch.float16)
 
-    # Explicit user pipe_threshold=1 MiB honors 1 MiB across all dtypes.
+    # Explicit user pipe_threshold=768 KiB honors 768 KiB across all dtypes.
     rt_explicit = _make_closed_ring_runtime(
-        pipe_threshold=1 << 20, ring_rsag_allreduce=False
+        pipe_threshold=768 << 10, ring_rsag_allreduce=False
     )
     prepared_explicit = _PreparedRoce(
         runtime=rt_explicit,
@@ -650,12 +655,12 @@ def test_roce_closed_ring_pipe_threshold_dtype_and_override(fake_cuda_ctx):
 def test_roce_setup_config_rejects_mismatched_ring_chunk_packs_and_asymmetric_keys():
     from b12x.comm.roce.roce_oneshot import _diff_setup_configs
 
-    # On a 4-rank closed ring, explicit pipe_threshold=1 MiB yields a different
-    # pipe_threshold_non_ring2 (1 MiB) than implicit default (256 KiB).
+    # On a 4-rank closed ring, explicit pipe_threshold=768 KiB yields a different
+    # pipe_threshold_non_ring2 (768 KiB) than implicit default (256 KiB).
     rt_default = _make_closed_ring_runtime(pipe_threshold=None)
-    rt_explicit = _make_closed_ring_runtime(pipe_threshold=1 << 20)
+    rt_explicit = _make_closed_ring_runtime(pipe_threshold=768 << 10)
     assert rt_default._pipe_threshold_for(ring2_eligible=False) == 256 << 10
-    assert rt_explicit._pipe_threshold_for(ring2_eligible=False) == 1 << 20
+    assert rt_explicit._pipe_threshold_for(ring2_eligible=False) == 768 << 10
 
     # On non-ring topologies, explicit default and implicit default agree on pipe_threshold_non_ring2.
     rt_nonring_default = _make_runtime(pipe_threshold=256 << 10)
@@ -669,7 +674,7 @@ def test_roce_setup_config_rejects_mismatched_ring_chunk_packs_and_asymmetric_ke
     )
 
     base = {
-        "pipe_threshold": 1 << 20,
+        "pipe_threshold": 768 << 10,
         "pipe_threshold_non_ring2": 256 << 10,
         "ring_chunk_packs": 8192,
     }
@@ -679,12 +684,12 @@ def test_roce_setup_config_rejects_mismatched_ring_chunk_packs_and_asymmetric_ke
     diff_chunk = _diff_setup_configs(base, {**base, "ring_chunk_packs": 16384})
     assert diff_chunk == {"ring_chunk_packs": (8192, 16384)}
     diff_non_ring2 = _diff_setup_configs(
-        base, {**base, "pipe_threshold_non_ring2": 1 << 20}
+        base, {**base, "pipe_threshold_non_ring2": 768 << 10}
     )
-    assert diff_non_ring2 == {"pipe_threshold_non_ring2": (256 << 10, 1 << 20)}
+    assert diff_non_ring2 == {"pipe_threshold_non_ring2": (256 << 10, 768 << 10)}
 
     # Missing key on rank 0 (legacy rank 0 vs newer peer) is detected symmetrically.
-    legacy = {"pipe_threshold": 1 << 20}
+    legacy = {"pipe_threshold": 768 << 10}
     diff_r0_legacy = _diff_setup_configs(legacy, base)
     assert diff_r0_legacy == {
         "pipe_threshold_non_ring2": (None, 256 << 10),
