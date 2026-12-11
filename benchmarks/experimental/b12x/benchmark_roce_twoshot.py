@@ -24,7 +24,11 @@ import torch.distributed as dist
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--sizes-kib", default="1024,2048,4096,8192,16384,32768,65536")
-ap.add_argument("--paths", default="oneshot,twoshot,nccl")
+ap.add_argument(
+    "--paths",
+    default=None,
+    help="comma-separated paths from {oneshot,ring2,twoshot,nccl} (default: ring2,twoshot,nccl on 4-rank --ring, else oneshot,twoshot,nccl)",
+)
 ap.add_argument("--max-mib", type=int, default=32)
 ap.add_argument("--pipe-mib", type=int, default=64)
 ap.add_argument("--pipe-blocks", type=int, default=None)
@@ -85,7 +89,23 @@ log(
     f"runtime ready: {json.dumps({k: v for k, v in runtime.stats().items() if 'pipe' in k or k in ('rails', 'lanes', 'relay_plan', 'max_size')})}"
 )
 
-paths = args.paths.split(",") + (["auto"] if args.auto else [])
+default_paths = (
+    "ring2,twoshot,nccl" if runtime._supports_ring2() else "oneshot,twoshot,nccl"
+)
+paths = (args.paths or default_paths).split(",") + (["auto"] if args.auto else [])
+valid_paths = {"oneshot", "ring2", "twoshot", "auto", "nccl"}
+unknown = [p for p in paths if p not in valid_paths]
+if unknown:
+    raise SystemExit(
+        f"unknown --paths entries {unknown}; expected subset of {sorted(valid_paths)}"
+    )
+if "ring2" in paths and not runtime._supports_ring2():
+    raise SystemExit("--paths ring2 requires a 4-rank closed ring (--ring)")
+if "oneshot" in paths and runtime._supports_ring2():
+    raise SystemExit(
+        "on a 4-rank closed ring (--ring), bfloat16 below pipe_threshold runs ring2; "
+        "use --paths ring2,twoshot instead of oneshot"
+    )
 default_threshold = runtime.pipe_threshold
 nccl_group = dist.new_group(backend="nccl") if "nccl" in paths else None
 if nccl_group is not None:
@@ -101,9 +121,13 @@ def make_op(path, inp, out):
             dist.all_reduce(out, group=nccl_group)
 
         return op
-    runtime.pipe_threshold = {"twoshot": 1, "oneshot": 1 << 62}.get(
-        path, default_threshold
-    )
+    thresholds = {
+        "twoshot": 1,
+        "oneshot": 1 << 62,
+        "ring2": 1 << 62,
+        "auto": default_threshold,
+    }
+    runtime.pipe_threshold = thresholds[path]
 
     def op():
         runtime.all_reduce(inp, out=out, plan=plan)
@@ -132,7 +156,7 @@ for kib in (int(s) for s in args.sizes_kib.split(",")):
     row = {"bytes": nbytes}
     digests = {}
     for path in paths:
-        if path == "oneshot" and nbytes > runtime.max_size:
+        if path in ("oneshot", "ring2") and nbytes > runtime.max_size:
             continue
         if path in ("twoshot", "auto") and nbytes > runtime.pipe_bytes:
             continue

@@ -911,7 +911,7 @@ class RoceOneshotAllReduce:
             "blocks": self._blocks,
             "pipe_bytes": self.pipe_bytes,
             "pipe_threshold": self.pipe_threshold,
-            "pipe_threshold_explicit": self._pipe_threshold_explicit,
+            "pipe_threshold_non_ring2": self._pipe_threshold_for(ring2_eligible=False),
             "pipe_blocks": self._pipe_blocks,
             "pipe_chunk_packs": self._pipe_chunk_packs,
             "ring_chunk_packs": self._ring_chunk_packs,
@@ -1119,12 +1119,6 @@ class RoceOneshotAllReduce:
             and dtype == torch.bfloat16
             and 0 < nbytes <= self._slot_bytes
             and nbytes % (2 * PACK_BYTES) == 0
-        )
-
-    def _uses_ring2(self, dtype: torch.dtype, nbytes: int) -> bool:
-        """True when an all-reduce of ``dtype`` and ``nbytes`` takes the 2-step ring path."""
-        return self._can_use_ring2(dtype, nbytes) and not self._uses_pipe(
-            nbytes, ring2_eligible=True
         )
 
     def _pipe_geometry(self, nbytes: int) -> tuple[int, int]:

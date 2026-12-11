@@ -650,27 +650,49 @@ def test_roce_closed_ring_pipe_threshold_dtype_and_override(fake_cuda_ctx):
 def test_roce_setup_config_rejects_mismatched_ring_chunk_packs_and_asymmetric_keys():
     from b12x.comm.roce.roce_oneshot import _diff_setup_configs
 
+    # On a 4-rank closed ring, explicit pipe_threshold=1 MiB yields a different
+    # pipe_threshold_non_ring2 (1 MiB) than implicit default (256 KiB).
+    rt_default = _make_closed_ring_runtime(pipe_threshold=None)
+    rt_explicit = _make_closed_ring_runtime(pipe_threshold=1 << 20)
+    assert rt_default._pipe_threshold_for(ring2_eligible=False) == 256 << 10
+    assert rt_explicit._pipe_threshold_for(ring2_eligible=False) == 1 << 20
+
+    # On non-ring topologies, explicit default and implicit default agree on pipe_threshold_non_ring2.
+    rt_nonring_default = _make_runtime(pipe_threshold=256 << 10)
+    rt_nonring_default._pipe_threshold_explicit = False
+    rt_nonring_explicit = _make_runtime(pipe_threshold=256 << 10)
+    rt_nonring_explicit._pipe_threshold_explicit = True
+    assert (
+        rt_nonring_default._pipe_threshold_for(ring2_eligible=False)
+        == rt_nonring_explicit._pipe_threshold_for(ring2_eligible=False)
+        == 256 << 10
+    )
+
     base = {
         "pipe_threshold": 1 << 20,
-        "pipe_threshold_explicit": False,
+        "pipe_threshold_non_ring2": 256 << 10,
         "ring_chunk_packs": 8192,
     }
     assert _diff_setup_configs(base, dict(base)) == {}
 
-    # Differing ring_chunk_packs is detected.
+    # Differing ring_chunk_packs or pipe_threshold_non_ring2 is detected.
     diff_chunk = _diff_setup_configs(base, {**base, "ring_chunk_packs": 16384})
     assert diff_chunk == {"ring_chunk_packs": (8192, 16384)}
+    diff_non_ring2 = _diff_setup_configs(
+        base, {**base, "pipe_threshold_non_ring2": 1 << 20}
+    )
+    assert diff_non_ring2 == {"pipe_threshold_non_ring2": (256 << 10, 1 << 20)}
 
     # Missing key on rank 0 (legacy rank 0 vs newer peer) is detected symmetrically.
     legacy = {"pipe_threshold": 1 << 20}
     diff_r0_legacy = _diff_setup_configs(legacy, base)
     assert diff_r0_legacy == {
-        "pipe_threshold_explicit": (None, False),
+        "pipe_threshold_non_ring2": (None, 256 << 10),
         "ring_chunk_packs": (None, 8192),
     }
     # Missing key on peer (newer rank 0 vs legacy peer) is also detected.
     diff_peer_legacy = _diff_setup_configs(base, legacy)
     assert diff_peer_legacy == {
-        "pipe_threshold_explicit": (False, None),
+        "pipe_threshold_non_ring2": (256 << 10, None),
         "ring_chunk_packs": (8192, None),
     }
