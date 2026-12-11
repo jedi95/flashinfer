@@ -143,7 +143,10 @@ def test_roce_launcher_classes_and_scatter_gather_inheritance():
 
 
 def test_roce_runtime_capabilities():
-    from b12x.comm.roce.roce_oneshot import default_pipe_threshold
+    from b12x.comm.roce.roce_oneshot import (
+        DEFAULT_RING_CHUNK_BYTES,
+        default_pipe_threshold,
+    )
 
     rt = _make_runtime()
     prepared = _PreparedRoce(
@@ -154,10 +157,14 @@ def test_roce_runtime_capabilities():
     )
     assert rt.supports_all_peer_auxiliary is True
     assert rt.supports_gated_all_gather is True
+    assert rt.supports_ring_rs_addend is True
     assert prepared.supports_gated_all_gather is True
+    assert DEFAULT_RING_CHUNK_BYTES == 128 << 10
     assert default_pipe_threshold(2) == 2 << 20
     assert default_pipe_threshold(3) == 1 << 20
     assert default_pipe_threshold(4) == 256 << 10
+    assert default_pipe_threshold(4, ring=True) == 1 << 20
+    assert default_pipe_threshold(4, ring_open=True) == 256 << 10
     assert default_pipe_threshold(8) == 1 << 20
 
 
